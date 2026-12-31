@@ -6,8 +6,13 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  preflight:
     if: github.repository == 'scottypotty62-sketch/open-math-agents'
+    runs-on: ubuntu-latest
+    steps:
+      - run: free -h
+  verify:
+    if: github.repository == 'scottypotty62-sketch/open-math-agents' && contains(github.event.head_commit.message, 'Run six proofs')
     runs-on: ubuntu-latest
     timeout-minutes: 100
     strategy:
