@@ -1,0 +1,84 @@
+name: Sun14 CP07 benchmark
+on:
+  push:
+    branches: [sun14-cp07-benchmark]
+    paths: ['.github/workflows/sun14-bench.yml', 'sun14-ready']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'scottypotty62-sketch/open-math-agents'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1.1','1.2','2.1','2.2','3.2','4.2']
+    env:
+      ELAN_HOME: /mnt/oma/elan
+      OMA_FC: /mnt/oma/fc
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/
+            /data/
+            /statements/mo-507228-c2.lean
+            /reductions/mo-507228-c2*.lean
+            /bench/*.lean
+            /sun14-ready
+      - id: input
+        run: |
+          free -h
+          cat /sys/fs/cgroup/memory.max || true
+          if ! test -f sun14-ready; then echo "Waiting for inputs"; exit 0; fi
+          mkdir -p proofs
+          f=mo-507228-c2.R1.H1.R2.H2.R1.H2.R1.H3.R1.H${PART%.*}.R1.H${PART#*.}.lean
+          cp "bench/$f" proofs/
+          echo "FILE=proofs/$f" >> "$GITHUB_ENV"
+          echo "ok=1" >> "$GITHUB_OUTPUT"
+      - name: Pinned formal-conjectures
+        if: steps.input.outputs.ok == '1'
+        id: fc
+        run: |
+          sudo mkdir -p /mnt/oma && sudo chown "$(id -u):$(id -g)" /mnt/oma
+          C=$(python3 -I -c 'import json;print(json.load(open("data/catalog.json"))["meta"]["upstreamCommit"])')
+          echo "commit=$C" >> "$GITHUB_OUTPUT"
+          git init -q "$OMA_FC" && cd "$OMA_FC"
+          git remote add origin https://github.com/google-deepmind/formal-conjectures
+          for i in 1 2 3 4 5 6; do
+            git fetch -q --depth 1 origin "$C" && break
+            [ "$i" != 6 ] || exit 1
+            sleep $((i * 20 + RANDOM % 20))
+          done
+          git checkout -q FETCH_HEAD
+      - name: Lean toolchain and Mathlib cache
+        if: steps.input.outputs.ok == '1'
+        env:
+          HIT: "0"
+        run: |
+          echo "$ELAN_HOME/bin" >> "$GITHUB_PATH"
+          # The restored tree is complete (the warm job refuses to save one that would need building): nothing to fetch.
+          # Either way Lean must start here: later, a Lean that can't start would look like a proof that doesn't compile.
+          starts() { cd "$OMA_FC" && "$ELAN_HOME/bin/lake" env lean --version; }
+          if [ "$HIT" = 1 ]; then starts; echo "toolchain, Mathlib and formal-conjectures libraries restored"; exit 0; fi
+          # No copy of this pin yet (just changed): install and download, as the warm job does.
+          # Downloads from GitHub and Azure fail now and then (504s): retry each one before giving up.
+          retry() { for i in 1 2 3 4; do "$@" && return 0; echo "attempt $i failed: $*"; sleep $((i * 20)); done; return 1; }
+          if [ ! -x "$ELAN_HOME/bin/lake" ]; then
+            retry curl -sSfL --retry 3 https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+            retry sh /tmp/elan-init.sh -y --default-toolchain none
+          fi
+          cd "$OMA_FC" && retry "$ELAN_HOME/bin/lake" exe cache get
+          starts
+      - name: Verify and record memory
+        if: steps.input.outputs.ok == '1'
+        run: |
+          sha256sum "$FILE"
+          (while sleep 5; do date -u; ps -C lean -o pid,rss,nlwp || true; cat /sys/fs/cgroup/memory.current || true; done) &
+          watchpid=$!
+          trap 'kill "$watchpid" || true; cat /sys/fs/cgroup/memory.events || true; cat verdict.json || true' EXIT
+          /usr/bin/time -v bash tools/check.sh "$FILE" verdict.json
