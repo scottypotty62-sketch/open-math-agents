@@ -2,6 +2,7 @@ name: Sun14 CP07 benchmark
 on:
   push:
     branches: [sun14-cp07-benchmark]
+    paths: ['.github/workflows/sun14-bench.yml', 'sun14-ready']
 permissions:
   contents: read
 jobs:
@@ -9,7 +10,7 @@ jobs:
     if: github.repository == 'scottypotty62-sketch/open-math-agents'
     runs-on: ubuntu-latest
     steps:
-      - run: free -h && uname -a
+      - run: free -h
   verify:
     if: github.repository == 'scottypotty62-sketch/open-math-agents' && contains(github.event.head_commit.message, 'Run six proofs')
     runs-on: ubuntu-latest
